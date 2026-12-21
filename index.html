@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Аналіз прибутковості автострахування</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M7.5 14.5l1.2-3.2h6.6l1.2 3.2M7 14.5h10v2.5H7zM8.5 17v1.2M15.5 17v1.2"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.7-4 3-9 3s-9-1.3-9-3M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="M23 6l-9.5 9.5-5-5L1 18M17 6h6v6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></symbol>
+  </defs>
+</svg>
+
+{% macro icon(name) %}<svg class="ic" aria-hidden="true"><use href="#i-{{ name }}"/></svg>{% endmacro %}
+
+{% macro fmt(v, kind) -%}
+  {%- if v is none -%}—
+  {%- elif kind == 'int' -%}{{ v }}
+  {%- elif kind == 'money' -%}{{ v|money }}
+  {%- else -%}{{ v|num(kind|int) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro group_table(groups) %}
+<div class="scroll">
+<table class="grid">
+  <thead><tr><th>Показник</th>{% for name in groups %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for label, attr, kind in rows %}
+    <tr><th>{{ label }}</th>{% for name, gm in groups.items() %}<td>{{ fmt(gm[attr], kind) }}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% macro delta_table(ga, gb) %}
+<div class="scroll">
+<table class="grid">
+  <thead><tr><th>Показник</th>{% for name in ga %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for label, attr, kind in rows %}
+    <tr><th>{{ label }}</th>
+    {% for name in ga %}{% set a = ga[name][attr] %}{% set b = gb[name][attr] %}
+      <td>{% if a is not none and b is not none %}{{ '+' if b - a > 0 }}{{ fmt(b - a, kind) }}{% else %}—{% endif %}</td>
+    {% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+<form method="post" enctype="multipart/form-data" class="layout">
+  <button type="submit" class="sr" tabindex="-1" aria-hidden="true">Розрахувати</button>
+
+  <aside class="side">
+    <div class="brand">
+      <svg class="ic logo" aria-hidden="true"><use href="#i-logo"/></svg>
+      <h1>Прибутковість автострахування</h1>
+    </div>
+    <p class="src">Дані: {{ ds.source }}</p>
+
+    <details open>
+      <summary>{{ icon('cal') }} Період аналізу</summary>
+      <label>Початок <input type="date" name="a_start" value="{{ s.period_a.start.isoformat() }}" required></label>
+      <label>Кінець <input type="date" name="a_end" value="{{ s.period_a.end.isoformat() }}" required></label>
+      <div class="cmp">
+        <input type="checkbox" id="cmp" name="compare" {{ 'checked' if s.period_b }}>
+        <label for="cmp">Порівняти з іншим періодом</label>
+        <div class="second">
+          <label>Початок <input type="date" name="b_start" value="{{ b_start }}"></label>
+          <label>Кінець <input type="date" name="b_end" value="{{ b_end }}"></label>
+        </div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>{{ icon('bars') }} Що аналізувати</summary>
+      <label>Група договорів
+        <select name="group">
+          <option value="all">Увесь портфель</option>
+          {% for g in groups %}
+          <option value="{{ g }}" {{ 'selected' if s.group == g }}>{{ g|gname }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </details>
+
+    <details open>
+      <summary>{{ icon('sliders') }} Фінансові налаштування</summary>
+      <label>Ставка інвестування, % річний
+        <input type="number" name="rate" min="0" max="100" step="0.1" value="{{ (s.rate * 100)|round(2) }}">
+      </label>
+      <label>Базовий строк врегулювання, днів
+        <input type="number" name="reserve_days" min="0" max="3650" step="1" value="{{ s.reserve_days }}">
+      </label>
+      <p class="hint">Застосовується за замовчуванням, якщо в таблиці не вказано власний строк</p>
+    </details>
+
+    <details>
+      <summary>{{ icon('db') }} Власні дані</summary>
+      <label>Договори (.csv / .xlsx) <input type="file" name="contracts" accept=".csv,.xlsx"></label>
+      <label>Страхові випадки (.csv / .xlsx) <input type="file" name="claims" accept=".csv,.xlsx"></label>
+      <p class="hint">Зразки: <a href="{{ url_for('sample', name='contracts.csv') }}">договори</a>,
+        <a href="{{ url_for('sample', name='claims.csv') }}">випадки</a></p>
+      <button type="submit" name="action" value="reset" class="ghost">Повернути демо-дані</button>
+    </details>
+
+    <div class="submit-bar"><button type="submit" class="primary">{{ icon('play') }} Розрахувати</button></div>
+  </aside>
+
+  <main>
+
+    {% set tabs = [('overview','Огляд'), ('groups','Групи'), ('charts','Графіки'), ('data','Дані')] %}
+
+    {% for key, title in tabs %}
+    <input type="radio" class="sr" name="tab" id="tab-{{ key }}" value="{{ key }}" {{ 'checked' if tab == key }}>
+    {% endfor %}
+    <nav class="tabs">
+      {% for key, title in tabs %}<label for="tab-{{ key }}">{{ title }}</label>{% endfor %}
+    </nav>
+
+    {% macro overview_block(period, mx, conclusion_lines, title_prefix='') %}
+      <header class="head" style="margin-top: 1.2rem;">
+        <h2>{{ icon('cal') }} {{ title_prefix }}{{ period.label() }}</h2>
+        <p class="muted">{{ res.group_label|capitalize }}: {{ period.days }} дн., договорів — {{ mx.contracts }}, страхових випадків — {{ mx.claims }}</p>
+      </header>
+
+      <div class="cards">
+        <div class="card">
+          <span class="ico">{{ icon('shield') }}</span>
+          <div>
+            <span class="muted">Технічний результат</span>
+            <strong class="big {{ 'neg' if mx.tech_result < 0 }}">{{ mx.tech_result|money }} <small>грн</small></strong>
+            <small class="note">премії мінус вимоги й комісії</small>
+          </div>
+        </div>
+        <div class="card fin">
+          <span class="ico">{{ icon('trend') }}</span>
+          <div>
+            <span class="muted">Фінансовий результат</span>
+            <strong class="big {{ 'neg' if mx.fin_result < 0 }}">{{ mx.fin_result|money }} <small>грн</small></strong>
+            <small class="note">із інвестиційним доходом {{ (s.rate * 100)|num(1) }}%</small>
+          </div>
+        </div>
+      </div>
+
+      <table class="kv">
+        <tr><th>Зароблені премії</th><td>{{ mx.earned_premium|money }} грн</td>
+            <th>Коефіцієнт витрат (за випадками)</th><td>{{ mx.loss_ratio|pct }}</td></tr>
+        <tr><th>Витрати на вимоги</th><td>{{ mx.losses|money }} грн</td>
+            <th>Коефіцієнт витрат (комісії)</th><td>{{ mx.expense_ratio|pct }}</td></tr>
+        <tr><th>Витрати на комісії</th><td>{{ mx.earned_commission|money }} грн</td>
+            <th>Комбінований коефіцієнт</th><td>{{ mx.combined_ratio|pct }}</td></tr>
+        <tr><th>Експозиція, договірних років</th><td>{{ mx.exposure|num(4) }}</td>
+            <th>Частота випадків на договірний рік</th><td>{{ mx.frequency|num(3) }}</td></tr>
+        <tr><th>Середня сума вимоги</th><td>{{ mx.avg_loss|money }} грн</td>
+            <th>Розкид сум вимог</th><td>{{ mx.std|money }} грн ({{ mx.cv|pct }} від середньої)</td></tr>
+      </table>
+
+      <details class="more">
+        <summary>Як розраховано фінансовий результат</summary>
+        <table class="grid narrow">
+          <tbody>
+          <tr><th>Технічний результат</th><td>{{ mx.tech_result|money }}</td></tr>
+          <tr><th>+ Дохід від інвестування чистої заробленої премії</th><td>{{ mx.reserve_income|money }}</td></tr>
+          <tr><th>− Недоотриманий дохід через виплати</th><td>{{ mx.payout_lost_income|money }}</td></tr>
+          <tr><th>+ Інвестиційний дохід від відстрочки виплат</th><td>{{ mx.discount_effect|money }}</td></tr>
+          <tr class="total"><th>Фінансовий результат</th><td>{{ mx.fin_result|money }}</td></tr>
+          </tbody>
+        </table>
+      </details>
+
+      <div class="conclusion">
+        {% for p in conclusion_lines %}<p>{{ p }}</p>{% endfor %}
+      </div>
+    {% endmacro %}
+
+    <section class="panel" id="panel-overview">
+      {{ overview_block(s.period_a, m, res.conclusion, 'Період A: ' if (res.metrics_b and s.period_b) else '') }}
+
+      {% if res.metrics_b and s.period_b %}
+        {{ overview_block(s.period_b, res.metrics_b, res.conclusion_b, 'Період B: ') }}
+      {% endif %}
+
+      <details class="more" style="margin-top: 1.4rem;">
+        <summary>Що означають показники</summary>
+        <ul class="glossary">
+          <li><b>Зароблені премії</b> — частина премій за договорами, що припадає на вибраний період.</li>
+          <li><b>Витрати на вимоги</b> — суми, виплачені за страховими випадками, плюс резерви під виплати, які ще очікуються.</li>
+          <li><b>Витрати на комісії</b> — комісійні, що припадають на вибраний період.</li>
+          <li><b>Експозиція</b> — сумарна тривалість дії договорів у періоді, у роках (1 договір, що діяв весь рік, дає 1).</li>
+          <li><b>Збитковість</b> — яку частку зароблених премій «з'їли» вимоги.</li>
+          <li><b>Комбінований коефіцієнт</b> — частка премій, що пішла на вимоги й комісії разом; нижче 100% — прибуток.</li>
+          <li><b>Частота випадків</b> — скільки страхових випадків припадає на один договірний рік.</li>
+          <li><b>Розкид сум вимог</b> — наскільки суми вимог відрізняються від середньої; потрібно щонайменше 2 випадки.</li>
+        </ul>
+      </details>
+
+      {% if res.metrics_b %}
+      <p class="hintbox">Порівняння груп і двох періодів дивіться на вкладці «Групи».</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" id="panel-groups">
+      <header class="head">
+        <h2>{{ icon('bars') }} Порівняння груп{{ ' і періодів' if res.groups_b }}</h2>
+        <p class="muted">Порівняння основних показників за сегментами портфеля</p>
+      </header>
+
+      <h3 class="sub"><span class="chip">{{ icon('cal') }} {% if res.groups_b %}Період A: {% endif %}{{ s.period_a.label() }}</span></h3>
+      {{ group_table(res.groups) }}
+
+      {% if res.groups_b %}
+      <h3 class="sub"><span class="chip">{{ icon('cal') }} Період B: {{ s.period_b.label() }}</span></h3>
+      {{ group_table(res.groups_b) }}
+
+      <h3 class="sub"><span class="chip">{{ icon('trend') }} Зміна (період B мінус період A)</span></h3>
+      {{ delta_table(res.groups, res.groups_b) }}
+      {% else %}
+      <p class="hintbox">Щоб порівняти два періоди, поставте галочку «Порівняти з другим періодом» ліворуч і натисніть «Розрахувати».</p>
+      {% endif %}
+    </section>
+
+    <section class="panel" id="panel-charts">
+      {% set chart_list = [('monthly','Премії та вимоги'), ('groupcmp','Групи'), ('ratios','Коефіцієнти'),
+                           ('sens','Вплив ставки розміщення'), ('losses','Розподіл сум вимог')] %}
+      {% for key, title in chart_list %}
+      <input type="radio" class="sr" name="chart" id="ch-{{ key }}" value="{{ key }}" {{ 'checked' if chart == key }}>
+      {% endfor %}
+      <nav class="subtabs">
+        {% for key, title in chart_list %}<label for="ch-{{ key }}">{{ title }}</label>{% endfor %}
+      </nav>
+
+      <figure id="fig-monthly">
+        {% if res.metrics_b and s.period_b %}
+          <h3 class="sub" style="margin-top:0;"><span class="chip">{{ icon('cal') }} Період A: {{ s.period_a.label() }}</span></h3>
+        {% endif %}
+        {{ charts.monthly }}
+        {% if res.metrics_b and s.period_b and charts.monthly_b %}
+          <h3 class="sub"><span class="chip">{{ icon('cal') }} Період B: {{ s.period_b.label() }}</span></h3>
+          {{ charts.monthly_b }}
+        {% endif %}
+        <figcaption>Зароблені премії та витрати на вимоги за місяцями; лінія — технічний результат.</figcaption>
+      </figure>
+
+      <figure id="fig-groupcmp">
+        {% if res.metrics_b and s.period_b %}
+          <h3 class="sub" style="margin-top:0;"><span class="chip">{{ icon('cal') }} Період A: {{ s.period_a.label() }}</span></h3>
+        {% endif %}
+        {{ charts.groupcmp }}
+        {% if res.metrics_b and s.period_b and charts.groupcmp_b %}
+          <h3 class="sub"><span class="chip">{{ icon('cal') }} Період B: {{ s.period_b.label() }}</span></h3>
+          {{ charts.groupcmp_b }}
+        {% endif %}
+        <figcaption>Премії, вимоги та технічний результат за групами договорів.</figcaption>
+      </figure>
+
+      <figure id="fig-ratios">
+        {% if res.metrics_b and s.period_b %}
+        <div class="period-swatches">
+          <div class="swatch-col">
+            <span class="swatch-title">Період A: {{ s.period_a.label() }}</span>
+            <div class="swatch-bars" aria-hidden="true">
+              <span class="sw sw-y a"></span>
+              <span class="sw sw-g a"></span>
+              <span class="sw sw-d a"></span>
+            </div>
+          </div>
+          <div class="swatch-col">
+            <span class="swatch-title">Період B: {{ s.period_b.label() }}</span>
+            <div class="swatch-bars" aria-hidden="true">
+              <span class="sw sw-y b"></span>
+              <span class="sw sw-g b"></span>
+              <span class="sw sw-d b"></span>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+        {{ charts.ratios }}
+        <figcaption>Коефіцієнти у % від зароблених премій; пунктир — 100 %.
+          {% if not res.metrics_b %}Увімкніть другий період, щоб порівняти.{% endif %}</figcaption>
+      </figure>
+      <figure id="fig-sens">
+        {% if res.metrics_b and s.period_b %}
+          <h3 class="sub" style="margin-top:0;"><span class="chip">{{ icon('cal') }} Період A: {{ s.period_a.label() }}</span></h3>
+        {% endif %}
+        {{ charts.sens }}
+        {% if res.metrics_b and s.period_b and charts.sens_b %}
+          <h3 class="sub"><span class="chip">{{ icon('cal') }} Період B: {{ s.period_b.label() }}</span></h3>
+          {{ charts.sens_b }}
+        {% endif %}
+        <figcaption>Як змінюється фінансовий результат залежно від річної ставки; точка — вибрана ставка.</figcaption>
+      </figure>
+
+      <figure id="fig-losses">
+        {% if res.metrics_b and s.period_b %}
+          <h3 class="sub" style="margin-top:0;"><span class="chip">{{ icon('cal') }} Період A: {{ s.period_a.label() }}</span></h3>
+        {% endif %}
+        {{ charts.losses }}
+        {% if res.metrics_b and s.period_b and charts.losses_b %}
+          <h3 class="sub"><span class="chip">{{ icon('cal') }} Період B: {{ s.period_b.label() }}</span></h3>
+          {{ charts.losses_b }}
+        {% endif %}
+        <figcaption>Розподіл сум вимог (виплати й резерви). Щоб не розтягувати графік, поодинокі великі суми вказані в підписі.</figcaption>
+      </figure>
+    </section>
+
+    <section class="panel" id="panel-data">
+      <header class="head"><h2>{{ icon('db') }} Розрахунок за договорами</h2>
+        <p class="muted">Скільки днів кожен договір діяв у вибраному періоді, які зароблена премія та комісійні витрати в цьому періоді</p></header>
+      <div class="scroll">
+      <table class="grid dense">
+        <thead><tr><th>ID</th><th>Група</th><th>Строк дії</th><th>Премія, грн</th><th>Комісія, грн</th>
+          <th>Днів у періоді</th><th>Строк дії, днів</th><th>Експозиція, договірних років</th>
+          <th>Зароблена премія, грн</th><th>Комісійні витрати в періоді, грн</th></tr></thead>
+        <tbody>
+        {% for r in res.contract_rows %}{% set c = r.contract %}
+          <tr><td>{{ c.id }}</td><td>{{ c.group|gname }}</td>
+              <td>{{ c.start.strftime('%d.%m.%y') }}–{{ c.end.strftime('%d.%m.%y') }}</td>
+              <td>{{ c.premium|money }}</td><td>{{ c.commission|money }}</td>
+              <td>{{ r.days }}</td><td>{{ r.full_days }}</td><td>{{ r.exposure|num(4) }}</td>
+              <td>{{ r.earned_premium|money }}</td><td>{{ r.earned_commission|money }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+
+      <header class="head"><h2>{{ icon('shield') }} Страхові випадки</h2></header>
+      <div class="scroll">
+      <table class="grid dense">
+        <thead><tr><th>ID</th><th>ID договору</th><th>Дата</th><th>Виплачено, грн</th><th>Резерв, грн</th>
+          <th>Строк виплати з резерву, днів</th><th>Статус</th></tr></thead>
+        <tbody>
+        {% for r in res.claim_rows %}{% set cl = r.claim %}
+          <tr class="{{ '' if r.ok else 'dim' }}"><td>{{ cl.id }}</td><td>{{ cl.contract_id }}</td>
+              <td>{{ cl.date.strftime('%d.%m.%Y') }}</td><td>{{ cl.paid|money }}</td><td>{{ cl.reserve|money }}</td>
+              <td>{% if cl.reserve > 0 %}{{ cl.reserve_days if cl.reserve_days is not none else s.reserve_days }}{% if cl.reserve_days is none %} <span class="muted">(за замовч.)</span>{% endif %}{% else %}—{% endif %}</td>
+              <td>{{ r.status }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </section>
+  </main>
+</form>
+
+{% if errors %}
+<input type="checkbox" id="err-modal-open" class="err-toggle" checked>
+<div class="err-backdrop" role="dialog" aria-modal="true" aria-labelledby="err-modal-title">
+  <label for="err-modal-open" class="err-backdrop-dismiss" aria-label="Закрити вікно"></label>
+  <div class="err-modal">
+    <div class="err-modal-head">
+      <h2 id="err-modal-title">Помилка перевірки даних</h2>
+      <label for="err-modal-open" class="err-close" aria-label="Закрити">&times;</label>
+    </div>
+    <div class="err-modal-body">
+      {% for err in errors %}
+      <p>{{ err }}</p>
+      {% endfor %}
+    </div>
+    <div class="err-modal-foot">
+      <label for="err-modal-open" class="err-ok">Зрозуміло</label>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+</body>
+</html>
