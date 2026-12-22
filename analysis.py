@@ -30,10 +30,12 @@ class Result:
     contract_rows: list = field(default_factory=list)
     claim_rows: list = field(default_factory=list)
     conclusion: list = field(default_factory=list)
+    contract_rows_b: list = field(default_factory=list)
     groups_b: dict = field(default_factory=dict)       
     monthly_b: list = field(default_factory=list)       
     sensitivity_b: list = field(default_factory=list)  
     conclusion_b: list = field(default_factory=list)
+    contract_table_rows: list = field(default_factory=list)
 
 
 def select_group(ds: Dataset, group: Optional[int]):
@@ -42,6 +44,34 @@ def select_group(ds: Dataset, group: Optional[int]):
     contracts = [c for c in ds.contracts if c.group == group]
     ids = {c.id for c in contracts}
     return contracts, [cl for cl in ds.claims if cl.contract_id in ids]
+
+
+def contract_table_rows(contracts: list, period_a: Period, period_b: Optional[Period] = None) -> list:
+   
+    rows_a = {r["contract"].id: r for r in calc.contract_rows(contracts, period_a)}
+    rows_b = {r["contract"].id: r for r in calc.contract_rows(contracts, period_b)} if period_b else {}
+
+    out = []
+    for c in contracts:
+        ra = rows_a[c.id]
+        rb = rows_b.get(c.id)
+        in_a = ra["days"] > 0
+        in_b = (rb is not None) and (rb["days"] > 0)
+
+        if period_b is None:
+            if in_a:
+                out.append({"period_label": "Період A", "row": ra, "ok": True})
+            else:
+                out.append({"period_label": "поза періодом", "row": ra, "ok": False})
+        else:
+            if in_a:
+                out.append({"period_label": "Період A", "row": ra, "ok": True})
+            if in_b:
+                out.append({"period_label": "Період B", "row": rb, "ok": True})
+            if not in_a and not in_b:
+                out.append({"period_label": "поза періодами", "row": ra, "ok": False})
+    return out
+
 
 
 def claim_rows(ds: Dataset, period_a: Period, period_b: Optional[Period] = None) -> list:
@@ -160,7 +190,9 @@ def analyze(ds: Dataset, s: Settings) -> Result:
             else []
         ),
         contract_rows=calc.contract_rows(contracts, s.period_a),
+        contract_table_rows=contract_table_rows(contracts, s.period_a, s.period_b),
         claim_rows=claim_rows(ds, s.period_a, s.period_b),
         conclusion=build_conclusion(metrics_a, label, s.period_a),
+        contract_rows_b=calc.contract_rows(contracts, s.period_b) if s.period_b else [],
         conclusion_b=(build_conclusion(metrics_b, label, s.period_b) if metrics_b else []),
     )
