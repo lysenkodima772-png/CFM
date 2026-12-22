@@ -315,16 +315,16 @@
       </figure>
     </section>
 
-    <section class="panel" id="panel-data">
-      <header class="head"><h2>{{ icon('db') }} Розрахунок за договорами</h2>
-        <p class="muted">Скільки днів кожен договір діяв у вибраному періоді, які зароблена премія та комісійні витрати в цьому періоді</p></header>
+    {% macro contract_table(rows, title, period) %}
+      <header class="head"><h2>{{ icon('db') }} {{ title }}</h2>
+        <p class="muted">Період {{ period.label() }}: скільки днів кожен договір діяв у вибраному періоді, які зароблена премія та комісійні витрати в цьому періоді</p></header>
       <div class="scroll">
       <table class="grid dense">
         <thead><tr><th>ID</th><th>Група</th><th>Строк дії</th><th>Премія, грн</th><th>Комісія, грн</th>
           <th>Днів у періоді</th><th>Строк дії, днів</th><th>Експозиція, договірних років</th>
           <th>Зароблена премія, грн</th><th>Комісійні витрати в періоді, грн</th></tr></thead>
         <tbody>
-        {% for r in res.contract_rows %}{% set c = r.contract %}
+        {% for r in rows %}{% set c = r.contract %}
           <tr><td>{{ c.id }}</td><td>{{ c.group|gname }}</td>
               <td>{{ c.start.strftime('%d.%m.%y') }}–{{ c.end.strftime('%d.%m.%y') }}</td>
               <td>{{ c.premium|money }}</td><td>{{ c.commission|money }}</td>
@@ -334,18 +334,31 @@
         </tbody>
       </table>
       </div>
+    {% endmacro %}
 
-      <header class="head"><h2>{{ icon('shield') }} Страхові випадки</h2></header>
+    <section class="panel" id="panel-data">
+      <header class="head"><h2>{{ icon('db') }} Розрахунок за договорами</h2>
+        <p class="muted">Скільки днів кожен договір діяв у вибраному періоді, які зароблена премія та комісійні витрати в цьому періоді</p></header>
       <div class="scroll">
       <table class="grid dense">
-        <thead><tr><th>ID</th><th>ID договору</th><th>Дата</th><th>Виплачено, грн</th><th>Резерв, грн</th>
-          <th>Строк виплати з резерву, днів</th><th>Статус</th></tr></thead>
+        <thead><tr><th>ID</th><th>Група</th><th>Період</th><th>Строк дії</th><th>Премія, грн</th><th>Комісія, грн</th>
+          <th>Днів у періоді</th><th>Строк дії, днів</th><th>Експозиція, договірних років</th>
+          <th>Зароблена премія, грн</th><th>Комісійні витрати в періоді, грн</th></tr></thead>
         <tbody>
-        {% for r in res.claim_rows %}{% set cl = r.claim %}
-          <tr class="{{ '' if r.ok else 'dim' }}"><td>{{ cl.id }}</td><td>{{ cl.contract_id }}</td>
-              <td>{{ cl.date.strftime('%d.%m.%Y') }}</td><td>{{ cl.paid|money }}</td><td>{{ cl.reserve|money }}</td>
-              <td>{% if cl.reserve > 0 %}{{ cl.reserve_days if cl.reserve_days is not none else s.reserve_days }}{% if cl.reserve_days is none %} <span class="muted">(за замовч.)</span>{% endif %}{% else %}—{% endif %}</td>
-              <td>{{ r.status }}</td></tr>
+        {% for item in res.contract_table_rows %}{% set r = item.row %}{% set c = r.contract %}
+          <tr class="{{ '' if item.ok else 'dim' }}">
+            <td>{{ c.id }}</td>
+            <td>{{ c.group|gname }}</td>
+            <td>{{ item.period_label }}</td>
+            <td>{{ c.start.strftime('%d.%m.%y') }}–{{ c.end.strftime('%d.%m.%y') }}</td>
+            <td>{{ c.premium|money }}</td>
+            <td>{{ c.commission|money }}</td>
+            <td>{{ r.days }}</td>
+            <td>{{ r.full_days }}</td>
+            <td>{{ r.exposure|num(4) }}</td>
+            <td>{{ r.earned_premium|money }}</td>
+            <td>{{ r.earned_commission|money }}</td>
+          </tr>
         {% endfor %}
         </tbody>
       </table>
